@@ -63,39 +63,26 @@ function buildContainer(opts, content) {
   return out;
 }
 
-var blockRegex = /\{%\s*rawhtml\s+([\s\S]+?)\s*%}([\s\S]*?)\{%\s*endrawhtml\s*%}/g;
-var codeFenceRegex = /```[\s\S]*?```/g;
+// Scan in document order. Markdown examples take precedence over tags, but
+// backticks inside an already-open HTML block belong to its original body.
+var markdownCode = /(`+|~{3,})[\s\S]*?\1/;
+var rawBlock = /\{%\s*rawhtml(?=\s|%})((?:(?!%})[\s\S])*)%}([\s\S]*?)\{%\s*endrawhtml\s*%}/;
+var tokenRegex = new RegExp(markdownCode.source + '|' + rawBlock.source, 'g');
 var PLACEHOLDER_PREFIX = '<!--RAWH-TAG-PH-';
 
 hexo.extend.filter.register('before_post_render', function(data) {
-  var blocks = [];
-  var idx = 0;
-
   var content = data.content;
+  if (!content || content.indexOf('rawhtml') === -1) return data;
 
-  if (!content || content.indexOf('{% rawhtml') === -1) {
-    return data;
-  }
-
-  var codeFences = [];
-  content = content.replace(codeFenceRegex, function(match) {
-    var ph = '<!--RAWH-CODE-' + codeFences.length + '-->';
-    codeFences.push(match);
+  var blocks = [];
+  content = content.replace(tokenRegex, function(match, codeMarker, argsStr, body) {
+    if (codeMarker) return match;
+    var ph = PLACEHOLDER_PREFIX + blocks.length + '-->';
+    blocks.push({ opts: parseArgs(argsStr), body: body });
     return ph;
   });
 
-  content = content.replace(blockRegex, function(match, argsStr, body) {
-    var opts = parseArgs(argsStr);
-    var ph = PLACEHOLDER_PREFIX + (idx++) + '-->';
-    blocks.push({ opts: opts, body: body });
-    return ph;
-  });
-
-  for (var ci = 0; ci < codeFences.length; ci++) {
-    content = content.replace('<!--RAWH-CODE-' + ci + '-->', codeFences[ci]);
-  }
-
-  if (idx > 0) {
+  if (blocks.length) {
     data._rawhtmlTagBlocks = blocks;
     data.content = content;
   }
